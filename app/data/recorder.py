@@ -27,6 +27,17 @@ from app.services.health import write_health
 
 COMPONENT = "market-data-engine"
 SILENT_FEED_RECONNECT_S = 40.0  # Dhan closes after 40 s without pong; treat 40 s of silence as half-open
+# In market hours 64+ instruments tick every second, so 15 s of silence already means a dead (half-open) socket.
+# It must be replaced well inside the paper engine's feed_outage_s (30 s -> automatic kill switch): on
+# 2026-11-30 a silent socket was only replaced after 41 s and the kill tripped 5 s after the feed had recovered.
+SILENT_FEED_RECONNECT_MARKET_S = 15.0
+
+
+def silent_reconnect_after(now) -> float:
+    """Seconds of feed silence before a forced reconnect: short in market hours (09:15-15:30 IST), where silence
+    is never normal, and the long pong-based limit outside them (pre-open / after the close are legitimately quiet)."""
+    m = now.hour * 60 + now.minute
+    return SILENT_FEED_RECONNECT_MARKET_S if 9 * 60 + 15 <= m < 15 * 60 + 30 else SILENT_FEED_RECONNECT_S
 
 
 @dataclass
@@ -184,7 +195,7 @@ class Recorder:
                 except OSError as e:
                     self._on_event("ntp_error", {"error": repr(e)})
             age = self.feed.feed_age_s()
-            if self.feed.connected and age is not None and age > SILENT_FEED_RECONNECT_S:
+            if self.feed.connected and age is not None and age > silent_reconnect_after(now_ist()):
                 await self.feed.force_reconnect(f"no packets for {age:.0f}s")
             if self.index_ltp:
                 added = recenter(self.p.universe, self.p.selection, self.index_ltp)
