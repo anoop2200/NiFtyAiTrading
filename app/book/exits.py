@@ -59,15 +59,25 @@ class CostModel:
                 "parts": {k: round(v, 2) for k, v in parts.items()}}
 
 
+def dated_cost_model(session: str, version: str = "n-cost-1") -> CostModel:
+    """N1-N8 specification §6 `trade_cost`: the same per-leg formula, with the statutory STT and exchange rates in
+    force on the session date (options STT on the sell side 0.1% -> 0.15% from 2026-04-01)."""
+    stt = 0.0005 if session < "2023-04-01" else 0.000625 if session < "2024-10-01" else \
+        0.001 if session < "2026-04-01" else 0.0015
+    exch = 0.00053 if session < "2023-04-01" else 0.0005 if session < "2024-01-01" else \
+        0.000495 if session < "2024-10-01" else 0.00035
+    return CostModel(stt_sell_rate=stt, exchange_rate=exch, version=version)
+
+
 def n_cost_model(session: str) -> CostModel:
-    """N1-N8 specification §6 `trade_cost`: the same per-leg formula, with STT and exchange rates by date."""
-    stt = 0.0005 if session < "2023-04-01" else 0.000625 if session < "2024-10-01" else         0.001 if session < "2026-04-01" else 0.0015
-    exch = 0.00053 if session < "2023-04-01" else 0.0005 if session < "2024-01-01" else         0.000495 if session < "2024-10-01" else 0.00035
-    return CostModel(stt_sell_rate=stt, exchange_rate=exch, version="n-cost-1")
+    return dated_cost_model(session, "n-cost-1")
 
 
 def cost_model_for(fees: str, session: str) -> CostModel:
-    return n_cost_model(session) if fees == "n" else CostModel()
+    """Forward test / replays: every strategy pays the rates in force on the day. The base specification's own
+    reference trades were computed at a flat 0.1% STT (`CostModel()`, book-cost-1); `run_book.py validate` uses that
+    to reproduce them, everything else uses book-cost-2 (dated, same as the N schedule)."""
+    return n_cost_model(session) if fees == "n" else dated_cost_model(session, "book-cost-2")
 
 
 @dataclass

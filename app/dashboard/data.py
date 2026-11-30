@@ -23,6 +23,17 @@ from app.risk.config import RISK_FILE
 CHAIN_DATASET = "pg_filtered_option_data"
 
 
+def jloads(x, default):
+    """JSON text from a DB column; NULL (None / NaN in a DataFrame) or bad text gives `default`."""
+    if not isinstance(x, (str, bytes, bytearray)) or not x:
+        return default
+    try:
+        v = json.loads(x)
+    except ValueError:
+        return default
+    return default if v is None else v
+
+
 def engines() -> dict[str, Engine]:
     out = {}
     for name, path in (("main", settings().path("database")), ("research", research_db_path())):
@@ -58,7 +69,7 @@ def signals(engine: Engine, run_id: str, session_date: str | None = None) -> pd.
         sql += " AND session_date = :d"
     df = q(engine, sql + " ORDER BY session_date, seq", r=run_id, d=session_date)
     if not df.empty:                      # India VIX as recorded with the decision (None where unavailable)
-        mkt = df.pop("payload").map(lambda x: (json.loads(x or "{}") or {}).get("market") or {})
+        mkt = df.pop("payload").map(lambda x: jloads(x, {}).get("market") or {})
         df.insert(df.columns.get_loc("dte") + 1, "vix", mkt.map(lambda m: m.get("vix")))
     return df
 
@@ -190,13 +201,13 @@ def model_versions(engine: Engine) -> pd.DataFrame:
         return pd.DataFrame()
     if df.empty:
         return df
-    m = df.pop("metrics").map(lambda x: json.loads(x or "{}"))
-    g = df.pop("gate").map(lambda x: json.loads(x or "{}"))
+    m = df.pop("metrics").map(lambda x: jloads(x, {}))
+    g = df.pop("gate").map(lambda x: jloads(x, {}))
     for k in ("brier_model", "brier_baseline", "ece_model", "net_improvement", "net_improvement_p05", "taken"):
         df[k] = m.map(lambda d, k=k: d.get(k))
     df["gate_passed"] = g.map(lambda d: d.get("passed"))
     df["gate_failed"] = g.map(lambda d: ", ".join(k for k, v in (d.get("checks") or {}).items() if not v))
-    df["data_tiers"] = df["data_tiers"].map(lambda x: ", ".join(json.loads(x or "[]")))
+    df["data_tiers"] = df["data_tiers"].map(lambda x: ", ".join(jloads(x, [])))
     return df
 
 
@@ -206,7 +217,7 @@ def model_folds(engine: Engine, model_version_id: int) -> pd.DataFrame:
     if df.empty:
         return df
     rows = []
-    for f in json.loads(df.iloc[0]["folds"] or "[]"):
+    for f in jloads(df.iloc[0]["folds"], []):
         rows.append({"fold": f.get("fold"), "test": f"{f['test'][0]} .. {f['test'][1]} ({f['test'][2]})",
                      "train_sessions": (f.get("fit") or [0, 0, 0])[2] + (f.get("calib") or [0, 0, 0])[2],
                      **{k: f.get(k) for k in ("rows", "base_rate", "threshold", "brier", "brier_base", "taken",

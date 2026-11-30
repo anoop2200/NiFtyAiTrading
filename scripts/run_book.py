@@ -18,6 +18,7 @@ import _bootstrap  # noqa: F401
 import pandas as pd
 
 from app.book import replay as R
+from app.book.exits import CostModel
 from app.book.strategies import STRATEGIES
 from app.config import PROJECT_ROOT, settings
 
@@ -59,7 +60,10 @@ def cmd_validate(a) -> int:
                          "spec": f"{strike} {e_t}->{x_t} {e_px}->{x_px} {reason} {net}", "ours": "-",
                          "note": "not checkable: no imported option history for this day"})
             continue
-        e = R.run_day(day, index, opts, codes=[code])
+        # the base specification's reference trades were costed at a flat 0.1% STT (book-cost-1); N1-N8's at
+        # the dated schedule - reproduce each with its own specification's costs
+        e = R.run_day(day, index, opts, codes=[code],
+                      cost=CostModel() if STRATEGIES[code].fees == "book" else None)
         t = e.trades[0] if e.trades else None
         got = {"strike": None, "entry": None, "exit": None, "entry_px": None, "exit_px": None, "reason": None,
                "net": None}

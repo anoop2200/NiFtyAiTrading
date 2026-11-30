@@ -32,9 +32,10 @@ def load_options(historical_root: Path, day: str) -> pd.DataFrame:
 
 
 def run_day(day: str, index: pd.DataFrame, options: pd.DataFrame, codes=tuple(STRATEGIES), qty: int = 65,
-            warmup_sessions: int = 35, kill_fn=None, fast: bool = True) -> BookEngine:
-    """fast=True computes each chart once per day (equal to the live per-candle path, see precompute_day)."""
-    eng = BookEngine(day, qty, codes, warmup_columns(index, day, warmup_sessions), kill_fn=kill_fn)
+            warmup_sessions: int = 35, kill_fn=None, fast: bool = True, cost=None) -> BookEngine:
+    """fast=True computes each chart once per day (equal to the live per-candle path, see precompute_day).
+    cost=None: each strategy's dated cost schedule; a CostModel forces one model for every strategy."""
+    eng = BookEngine(day, qty, codes, warmup_columns(index, day, warmup_sessions), kill_fn=kill_fn, cost=cost)
     today = index[index["session"] == day].sort_values("ts")
     if fast:
         eng.precompute_day(today)

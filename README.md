@@ -136,10 +136,12 @@ Exit styles:
   - Exits are on the option premium: stop, break-even or trail, a Supertrend flip on the index chart, or the
     15:15 square-off.
   - N1–N8 use their own indicator set (`app/book/nconditions.py`).
-- **Costs follow each spec:**
-  - The base book uses STT 0.1%.
-  - N1–N8 use the N spec's dated schedule, which is STT 0.15% from 2026-04-01.
-  - Each trade records its cost version (`book-cost-1` / `n-cost-1`).
+- **Costs use the rates in force on the day:**
+  - All 18 strategies use the dated schedule from the N spec. Options STT on the sell side is 0.15% from
+    2026-04-01 (0.1% before that).
+  - `run_book.py validate` alone uses the base spec's flat 0.1% STT for U1, PB and Q1–Q8. That is how the spec's
+    reference trades were costed, so it reproduces them exactly.
+  - Each trade records its cost version (`book-cost-2` / `n-cost-1`).
 - **Two P&L figures per trade:**
   - **model**: the specification's bar fills, slippage and costs, so it is comparable with the backtest;
   - **executable**: the live ask at the signal and the live bid at the exit, with the same costs and no slippage.

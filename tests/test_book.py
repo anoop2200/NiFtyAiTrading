@@ -251,9 +251,13 @@ def test_n_cost_schedule_reproduces_reference_pnl():
     assert round((203.66 - 239.60) * 65 - c["total"], 2) == pytest.approx(-2421.10, abs=0.05)
     assert n_cost_model("2026-06-29").stt_sell_rate == 0.0015 and n_cost_model("2026-03-31").stt_sell_rate == 0.001
     assert n_cost_model("2025-07-24").exchange_rate == 0.00035
-    assert CostModel().stt_sell_rate == 0.001                    # the base book keeps its own specification
+    assert CostModel().stt_sell_rate == 0.001                    # base spec's literal costs (validation only)
     e = BookEngine("2026-06-29", 65, ["N2", "Q1"])
-    assert e.cost_for("N2").version == "n-cost-1" and e.cost_for("Q1").version == "book-cost-1"
+    assert e.cost_for("N2").version == "n-cost-1" and e.cost_for("Q1").version == "book-cost-2"
+    assert e.cost_for("Q1").stt_sell_rate == e.cost_for("N2").stt_sell_rate == 0.0015   # STT in force on the day
+    assert BookEngine("2026-03-31", 65, ["Q1"]).cost_for("Q1").stt_sell_rate == 0.001
+    forced = CostModel()
+    assert BookEngine("2026-06-29", 65, ["Q1"], cost=forced).cost_for("Q1") is forced
 
 
 def test_break_even_stop_is_labelled():

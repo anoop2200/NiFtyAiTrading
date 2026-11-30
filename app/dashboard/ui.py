@@ -229,8 +229,8 @@ def page_trades():
         ps = ps[ps["run_id"] == run]
         if len(ps):
             st.subheader("Paper-engine sessions (journal, recovery, reconciliation)")
-            ps = ps.assign(reconciled=ps["reconciliation"].map(lambda x: json.loads(x or "{}").get("ok")),
-                           unresolved=ps["incidents"].map(lambda x: sum(not i["resolved"] for i in json.loads(x or "[]"))))
+            ps = ps.assign(reconciled=ps["reconciliation"].map(lambda x: D.jloads(x, {}).get("ok")),
+                           unresolved=ps["incidents"].map(lambda x: sum(not i.get("resolved") for i in D.jloads(x, []))))
             st.dataframe(ps.drop(columns=["reconciliation", "incidents"]), width="stretch", hide_index=True)
     st.subheader("Capital usage per session (§9.7)")
     st.dataframe(cap.drop(columns=["id", "run_id"]), width="stretch", hide_index=True)
@@ -476,8 +476,8 @@ def _closed_session(day: str):
         st.warning(f"The {day} journal is closed (compressed), but the database has no paper-session row for run "
                    f"{d['run_id']} — closeout may not have finished. Check the engine console log in data/logs.")
         return
-    rec = json.loads(ps.get("reconciliation") or "{}")
-    inc = json.loads(ps.get("incidents") or "[]")
+    rec = D.jloads(ps.get("reconciliation"), {})
+    inc = D.jloads(ps.get("incidents"), [])
     st.success(f"Session {day} CLOSED ({ps['status']}). Results below are what closeout saved to the database; "
                "the Signals, Paper trades and Performance pages have the full history.")
     net = float(tr["net_pnl"].sum()) if len(tr) else 0.0
