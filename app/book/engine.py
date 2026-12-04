@@ -38,6 +38,7 @@ NS = 1_000_000_000
 QUOTE_BUFFER_S = 600            # executable shadow looks back at most this far
 OPTION_GRACE_S = 3.0            # an option minute is final this long after it ends (index bars use 2 s)
 ENTRY_MAX_DELAY_S = 180         # entry bar must start no more than 3 minutes after the signal candle close
+SESSION_BARS = 375                 # 09:15-15:29 one-minute index bars; anything outside is pre-open / after-close noise
 
 
 def contract_key(expiry: str, strike: float, option_type: str) -> str:
@@ -114,6 +115,8 @@ class BookEngine:
     # ------------------------------------------------------------------ inputs
     def on_index_bar(self, bar: dict, avail_ns: int) -> None:
         ts = int(bar["ts"])
+        if not self.day_start <= ts < self.day_start + SESSION_BARS * 60:
+            return                                           # pre-open / after-close ticks are not session candles
         if self._ts and ts <= self._ts[-1]:
             return                                           # duplicate / out of order (never re-evaluate)
         self._ts.append(ts)
@@ -121,11 +124,8 @@ class BookEngine:
         self._h.append(float(bar["high"]))
         self._l.append(float(bar["low"]))
         self._c.append(float(bar["close"]))
-        if ts >= self.day_start:
-            self.index_bars_today += 1
+        self.index_bars_today += 1
         self.last_index_ts = ts
-        if ts < self.day_start:
-            return
         for tf in self.tfs:
             step = tf * 60
             cur = ts - ts % step

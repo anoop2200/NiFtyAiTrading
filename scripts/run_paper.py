@@ -316,7 +316,9 @@ async def _book_warmup(cfg, hist, day: str, sessions: int, logger) -> dict:
         r = await rest.intraday_candles(13, "IDX_I", "INDEX", f"{day} 09:00:00", now.strftime("%Y-%m-%d %H:%M:%S"))
         bars = store.candles_to_bars(r.body, day) if r.status == 200 else None
         if bars is not None and len(bars):
-            done = bars[bars["ts"] + 60 <= int(now.timestamp()) - 2]          # completed minutes only
+            open_s = int(now.replace(hour=9, minute=15, second=0, microsecond=0).timestamp())
+            done = bars[(bars["ts"] + 60 <= int(now.timestamp()) - 2)         # completed minutes only
+                        & (bars["ts"] >= open_s) & (bars["ts"] < open_s + 375 * 60)]   # inside the session
             w["ts"] += [int(x) for x in done["ts"]]
             for c in ("open", "high", "low", "close"):
                 w[c] += [round(float(x), 2) for x in done[c]]
@@ -422,6 +424,49 @@ def cmd_labels(a) -> int:
     return 0
 
 
+def cmd_closeout_stale(a) -> int:
+    """Close out a PAST day whose engine stopped before its own closeout (PC asleep, crash, window closed).
+
+    The journal is replayed and verified against every checkpoint exactly like a crash recovery, then the normal
+    closeout runs (labels, reconciliation, DB rows, strategy book). It uses throw-away runtime files, so the live
+    kill switch, operator commands and risk carry are never touched, and it refuses today's session."""
+    from loguru import logger
+    from app.clock import now_ist
+    from app.engine.closeout import closeout
+    day, run_id = a.date, paper_cfg()["run_id"]
+    if day >= now_ist().date().isoformat():
+        print(f"{day} is not a past session - use live --recover for the running day")
+        return 2
+    jp = journal_path(run_id, day)
+    if not jp.exists():
+        print(f"no journal {jp}" + (" (already closed: it is compressed)" if Path(str(jp) + ".gz").exists() else ""))
+        return 2
+    if Journal.closed(jp):
+        print(f"{day} already closed")
+        return 2
+    rt = PROJECT_ROOT / "data" / "paper" / run_id / f"_closeout_{day}"
+    rt.mkdir(parents=True, exist_ok=True)
+    cal, fees, events = TradingCalendar.load(), FeeSchedule.load(), EventCalendar.load()
+    s = PaperSession.recover(jp, fees, cal, events, kill_file=rt / "kill.json", commands=rt / "commands",
+                             carry_file=rt / "carry.json", notifier=None)
+    rec = s.recovery
+    print(f"replayed {rec['events']} events; checkpoints failed {len(rec['checkpoints_failed'])}; "
+          f"audit valid {rec['audit_valid']}; open trades {rec['open_trades']}")
+    if (not rec["audit_valid"] or rec["checkpoints_failed"]) and not a.force:
+        print("replay does not reproduce the journal's checkpoints - NOT closing out (use --force after review)")
+        return 3
+    s._incident("STALE_SESSION_CLOSEOUT", {"actor": a.actor, "note": a.note or "engine stopped before closeout"})
+    db = make_engine(settings().path("database"))
+    init_db(db)
+    open_session_row(db, s, code_fingerprint())
+    r = closeout(db, s)
+    logger.info(f"stale closeout {day}: {_summary(day, r)}")
+    print(_summary(day, r))
+    if r.get("book"):
+        print("book:", json.dumps({k: v for k, v in r["book"].items() if k != "open"}, default=str))
+    return 0 if r["status"].startswith("COMPLETED") else 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -433,6 +478,11 @@ def main() -> int:
     lv.add_argument("--spot", type=float)
     lv.add_argument("--smoke", action="store_true",
                     help="isolated rehearsal (run id smoke_*, research DB, outbox alerts); needs --duration-min")
+    cs = sub.add_parser("closeout-stale", help="close out a past day whose engine stopped before its closeout")
+    cs.add_argument("--date", required=True)
+    cs.add_argument("--actor", required=True)
+    cs.add_argument("--note")
+    cs.add_argument("--force", action="store_true", help="close out even if the replay misses a checkpoint")
     rp = sub.add_parser("replay")
     rp.add_argument("--from", dest="d_from")
     rp.add_argument("--to", dest="d_to")
@@ -455,9 +505,14 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     if a.cmd == "replay":
         return cmd_replay(a)
+    if a.cmd == "closeout-stale":
+        return cmd_closeout_stale(a)
     if a.cmd == "live":
+        from app.engine.keepawake import keep_awake
+        from loguru import logger
         try:
-            return asyncio.run(_live(a))
+            with keep_awake(logger):                      # the PC must not sleep mid-session (2026-11-30 15:32)
+                return asyncio.run(_live(a))
         except KeyboardInterrupt:
             return 130
     if a.cmd == "status":
